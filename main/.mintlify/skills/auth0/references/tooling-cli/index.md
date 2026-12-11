@@ -3,6 +3,26 @@
 Use the Auth0 CLI when the project has no Terraform infrastructure and no active
 MCP session. This is the default tooling.
 
+## Suggesting the hosted MCP server
+
+The router (`SKILL.md`, Step 3) already chose the CLI, so work with the CLI. Only the MCP *suggestion* is
+optional, and it must never block the task.
+
+- **Suggest it** when no `auth0_*` tools are active, the user has not asked for the CLI, and has not declined
+  MCP. Add one sentence, at the end of your reply or next to your first CLI step, saying the hosted
+  [Auth0 MCP Server](https://auth0.com/docs/get-started/auth0-mcp-server) is an option and how to connect it (below).
+  Do not stop or wait for an answer to this suggestion; many runs are one-shot and nobody can reply.
+  Questions the CLI task itself needs (for example, confirming the active tenant) still apply.
+- **Do not suggest it** when the user asked for the CLI, declined MCP, or the task is one the MCP server does
+  not cover (MFA, Universal Login branding, Organizations, custom domains, ACUL).
+
+How the user connects the hosted server (only include what matches their client):
+
+- **Claude Code, plugin install:** the `auth0` plugin registers `auth0-management`. Run `/mcp`, select it, and sign in.
+- **Claude Code, skill-only install:** run
+  `claude mcp add --transport http auth0-management https://mcp.auth0.com/mcp/management`, then `/mcp`, select it, and sign in.
+- **Other clients:** add `https://mcp.auth0.com/mcp/management` as a remote HTTP MCP server. The client must support CIMD. Do not send them to the local `npx @auth0/auth0-mcp-server init` install; that is the self-hosted server, not this one.
+
 Install with: `brew install auth0`. This reference assumes a recent release
 (**v1.37.0 or newer**) with agent mode, the JSON error envelope, native resource
 commands, and the `--schema`/`--data`/`--query` structured-input flags; run
@@ -217,7 +237,7 @@ auth0 apps update --help | jq -r '.[0].flags[].name'
 | Custom login logic | `auth0 actions create --trigger post-login` |
 | Reusable code shared across actions | `auth0 actions modules create` + `--module` |
 | Multi-step self-service journeys | `auth0 forms` / `auth0 flows` |
-| Branding the login page | `auth0 ul update --logo ... --accent ...` |
+| Branding the login page | `auth0 ul update --logo ...` (colors on a tenant with a theme: see Universal Login — Branding) |
 | Custom domain for login | `auth0 domains create --domain "auth.myapp.com"` |
 | Debugging a failed login | `auth0 logs tail --filter "type:f"` |
 | Testing a login flow | `auth0 test login <client-id>` |
@@ -227,6 +247,7 @@ auth0 apps update --help | jq -r '.[0].flags[].name'
 | Streaming tenant events to your system | `auth0 event-streams create` |
 | Reading or changing tenant-wide settings | `auth0 tenant-settings show` / `update set` |
 | Token exchange / custom auth profiles | `auth0 token-exchange create` |
+| B2B Connect integration, SSEC profile, or SSO ticket | `auth0 api post "clients"` / `"self-service-profiles"` (no dedicated command — see the enterprise-connect feature reference) |
 | Anything with no dedicated command | `auth0 api get <path>` |
 | Security hardening | `auth0 protection brute-force-protection update --enabled true` |
 | Routing logs externally | `auth0 logs streams create datadog` (one subcommand per provider) |
@@ -273,11 +294,11 @@ Register backend APIs (Resource Servers) to protect with Auth0 tokens. Alias:
 `auth0 resource-servers`.
 
 ```bash
-auth0 apis create --name "My API" --identifier "https://api.myapp.com" \
+auth0 apis create --name "My API" --identifier "https://api.example.com" \
   --scopes "read:data,write:data" --token-lifetime 3600 \
   --enforce-policies --token-dialect access_token_authz
 
-auth0 apis list --query '{"identifiers":["https://api.myapp.com"]}'
+auth0 apis list --query '{"identifiers":["https://api.example.com"]}'
 ```
 
 `--token-dialect` is one of `access_token`, `access_token_authz`,
@@ -308,6 +329,9 @@ auth0 connections update <connection-id> --data @patch.json
 auth0 connections enabled-clients update <connection-id> \
   --data '[{"client_id":"<id>","status":true}]'
 ```
+
+`enabled-clients update` changes only the clients in the payload and keeps the
+status of every other client, so a single entry does not replace the existing list.
 
 Strategies include `auth0` (database), `google-oauth2`, `samlp`, `oidc`, `waad`,
 `ad`, `oauth2`, and more.
@@ -398,7 +422,7 @@ Alias: `auth0 mfa`.
 ```bash
 auth0 guardian policies set --policy all-applications     # or: confidence-score, or --none
 auth0 guardian factors list
-auth0 guardian factors set                                # enable/disable a factor
+auth0 guardian factors set sms --enabled                  # enable/disable a factor (--enabled=false)
 auth0 guardian enrollments create-ticket --user-id "auth0|123" \
   --factor push-notification --send-email
 ```
@@ -563,22 +587,33 @@ auth0 domains default set <domain-id>       # pick the tenant's default custom d
 ### Universal Login — Branding
 
 ```bash
-auth0 ul update --accent "#FF6600" --background "#FFFFFF" \
-  --logo "https://myapp.com/logo.png"
+auth0 ul update --logo "https://myapp.com/logo.png" \
+  --favicon "https://myapp.com/favicon.ico"
 auth0 ul update --data @branding.json           # or drive it with a JSON body
 ```
 
+`auth0 ul update` writes the tenant's classic branding settings (`/branding`: logo, favicon,
+font, colors). On a tenant that has a theme, the theme sets the colors users see (Organization
+branding can override them in an Organization context), with the button color in
+`colors.primary_button`. Send color changes with a GET, merge and PATCH on
+`branding/themes/<theme-id>` using `auth0 api`, carrying `displayName` and every top-level
+section over (see the `feature-branding` reference).
+
+`auth0 ul prompts update <prompt> -l <language> --data '...'` sets a prompt's custom text
+and replaces the existing text for that prompt, so read it first with
+`auth0 ul prompts show <prompt> -l <language>` and write the merged object back.
+
 `auth0 ul update` and `auth0 ul prompts update` are non-interactive and take
-`--data` / `--schema`. `auth0 ul customize` and `templates update` are
+`--data`. `auth0 ul customize` and `templates update` are
 interactive editors that fail fast in agent mode (see agent-mode.md); for
 non-interactive advanced rendering (ACUL), use `auth0 acul config ...`.
 
 ### Test — Verify Login Flows and Tokens
 
 ```bash
-auth0 test login <client-id> --audience "https://api.myapp.com" --scopes "openid profile email"
-auth0 test token --audience "https://api.myapp.com" --scopes "read:data"
-auth0 test token <client-id> --audience "https://api.myapp.com" --organization <org-id>   # M2M for an org
+auth0 test login <client-id> --audience "https://api.example.com" --scopes "openid profile email"
+auth0 test token --audience "https://api.example.com" --scopes "read:data"
+auth0 test token <client-id> --audience "https://api.example.com" --organization <org-id>   # M2M for an org
 ```
 
 In agent mode `test login` prints `{"login_url":"..."}` and waits for the browser
@@ -688,7 +723,7 @@ is already JSON so you rarely need them. There is **no `--csv`**.
 
 ```bash
 auth0 api get connections
-auth0 api post client-grants --data '{"client_id":"...","audience":"...","scope":["read:data"]}'
+auth0 api post "organizations/<org-id>/members" --data '{"members":["<user-id>"]}'
 auth0 api get stats/daily -q "from=20240101" -q "to=20240131"
 auth0 api delete "actions/actions/<action-id>" --force
 auth0 api post clients --data @client.json      # @file
@@ -698,6 +733,12 @@ cat data.json | auth0 api post clients          # or pipe the body via stdin
 `--data` accepts inline JSON, `@file`, or `@-`/stdin (or a plain pipe). Method
 defaults to `GET` without data and `POST` with data. If a call returns 403,
 re-run `auth0 login --scopes "<needed:scope>"`.
+
+**Secrets.** To read or change a client, use `auth0 apps show <id>` or
+`auth0 apps update <id>`: they leave `client_secret` out unless you pass `--reveal-secrets`.
+A raw `auth0 api` call on `clients/<id>` returns the full client including the secret,
+so pipe it through `jq` and keep only the fields you need, for example
+`jq '{name, organization_usage}'`, to keep the secret out of your context.
 
 **Paths are relative to the API root.** Write `connections`, not
 `/api/v2/connections`. The prefixed form returns a flat `404: Not Found` that
